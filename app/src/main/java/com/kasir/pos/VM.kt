@@ -16,7 +16,7 @@ class VM(private val app: Application) : AndroidViewModel(app) {
     var user by mutableStateOf<User?>(null)
     val cart = mutableStateListOf<CartLine>()
     var storeName by mutableStateOf(prefs.getString("store", "Toko Saya")!!)
-    var qrisUri by mutableStateOf(prefs.getString("qris", "")!!)
+    var qris by mutableStateOf(prefs.getString("qris_payload", "")!!)
     var printerMac by mutableStateOf(prefs.getString("printer", "")!!)
 
     val products = dao.products().stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
@@ -37,7 +37,7 @@ class VM(private val app: Application) : AndroidViewModel(app) {
     fun logout() { user = null; cart.clear() }
 
     fun setStore(v: String) { storeName = v; prefs.edit().putString("store", v).apply() }
-    fun setQris(v: String) { qrisUri = v; prefs.edit().putString("qris", v).apply() }
+    fun setQris(v: String) { qris = v; prefs.edit().putString("qris_payload", v).apply() }
     fun setPrinter(v: String) { printerMac = v; prefs.edit().putString("printer", v).apply() }
 
     fun add(p: Product): String? {
