@@ -205,7 +205,7 @@ class MainActivity : ComponentActivity() {
             sc.process(InputImage.fromFilePath(ctx, u))
                 .addOnSuccessListener { r ->
                     val v = r.firstOrNull { it.rawValue?.startsWith("000201") == true }?.rawValue
-                    if (v != null) { vm.setQris(v); msg = "QRIS tersimpan permanen" } else msg = "QR tidak terbaca / bukan QRIS. Pakai gambar yang jelas."
+                    if (v != null) { vm.saveQris(v); msg = "QRIS tersimpan permanen" } else msg = "QR tidak terbaca / bukan QRIS. Pakai gambar yang jelas."
                 }
                 .addOnFailureListener { msg = "Gagal membaca gambar" }
         }
