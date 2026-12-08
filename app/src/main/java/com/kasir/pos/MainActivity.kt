@@ -13,7 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,6 +26,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.google.mlkit.vision.barcode.BarcodeScanner
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -67,19 +72,28 @@ class MainActivity : ComponentActivity() {
     var pay by remember { mutableStateOf(false) }; var msg by remember { mutableStateOf("") }
     var done by remember { mutableStateOf<Pair<Sale, List<SaleItem>>?>(null) }
     val prod by vm.products.collectAsState()
+    val shown = if (code.isBlank()) prod else prod.filter { it.name.contains(code, true) || it.barcode.contains(code) }
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(code, { code = it }, Modifier.weight(1f), label = { Text("Barcode / nama produk") }, singleLine = true)
+            OutlinedTextField(code, { code = it }, Modifier.weight(1f), label = { Text("Cari nama / barcode") }, singleLine = true)
             Spacer(Modifier.width(6.dp)); Button({ scan = true }) { Text("Scan") }
             Spacer(Modifier.width(6.dp)); Button({ vm.addByCode(code) { msg = it }; code = "" }) { Text("+") }
         }
         if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error)
-        if (code.length >= 2) prod.filter { it.name.contains(code, true) }.take(4).forEach {
-            Text("${it.name} • ${rp(it.price)} • stok ${it.stock}", Modifier.fillMaxWidth().clickable { msg = vm.add(it) ?: ""; code = "" }.padding(8.dp))
-        }
+        Text("Pilih produk (ketuk untuk tambah)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+        if (prod.isEmpty()) Text("Belum ada produk. Tambahkan di tab Produk.")
         LazyColumn(Modifier.weight(1f)) {
+            items(shown) { p ->
+                Column(Modifier.fillMaxWidth().clickable { msg = vm.add(p) ?: "" }.padding(vertical = 8.dp)) {
+                    Text(p.name); Text("${rp(p.price)} • stok ${p.stock}", style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider()
+            }
+        }
+        Text("Keranjang", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+        LazyColumn(Modifier.heightIn(max = 180.dp)) {
             itemsIndexed(vm.cart) { i, l ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text(l.p.name); Text(rp(l.p.price) + " x " + l.qty + " = " + rp(l.p.price * l.qty)) }
                     OutlinedButton({ vm.dec(i) }) { Text("-") }
                     Spacer(Modifier.width(4.dp)); OutlinedButton({ msg = vm.add(l.p) ?: "" }) { Text("+") }
@@ -97,9 +111,7 @@ class MainActivity : ComponentActivity() {
 @Composable fun Pay(vm: VM, onClose: () -> Unit, onDone: (Sale, List<SaleItem>) -> Unit) {
     val ctx = LocalContext.current; val total = vm.total
     var m by remember { mutableStateOf("TUNAI") }; var paid by remember { mutableStateOf("") }
-    val bmp = remember(vm.qrisUri) {
-        runCatching { ctx.contentResolver.openInputStream(Uri.parse(vm.qrisUri))!!.use { BitmapFactory.decodeStream(it) }.asImageBitmap() }.getOrNull()
-    }
+    val bmp = remember(vm.qris, total) { if (vm.qris.isBlank()) null else runCatching { qrBitmap(qrisDynamic(vm.qris, total)) }.getOrNull() }
     val p = if (m == "QRIS") total else paid.toLongOrNull() ?: 0L
     AlertDialog(onDismissRequest = onClose, title = { Text("Total ${rp(total)}") }, text = {
         Column {
@@ -108,8 +120,8 @@ class MainActivity : ComponentActivity() {
                 OutlinedTextField(paid, { paid = it.filter(Char::isDigit) }, label = { Text("Uang diterima") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 Text("Kembali: ${rp(maxOf(0L, p - total))}")
             } else {
-                if (bmp != null) Image(bmp, "QRIS toko", Modifier.fillMaxWidth().height(280.dp)) else Text("QRIS toko belum diatur (menu Setelan).")
-                Text("Tekan konfirmasi setelah dana masuk.")
+                if (bmp != null) Image(bmp, "QRIS", Modifier.fillMaxWidth().height(280.dp)) else Text("QRIS toko belum diatur (menu Setelan).")
+                Text("Nominal sudah otomatis ${rp(total)}. Konfirmasi setelah dana masuk.")
             }
         }
     }, confirmButton = { Button({ vm.checkout(p, m, onDone) }, enabled = p >= total && total > 0) { Text(if (m == "QRIS") "Sudah dibayar" else "Selesai") } },
@@ -188,17 +200,25 @@ class MainActivity : ComponentActivity() {
     val users by vm.users.collectAsState()
     var msg by remember { mutableStateOf("") }; var pick by remember { mutableStateOf(false) }; var addU by remember { mutableStateOf(false) }
     val img = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
-        if (u != null) { ctx.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION); vm.setQris(u.toString()) }
+        if (u != null) {
+            val sc = BarcodeScanning.getClient(BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build())
+            sc.process(InputImage.fromFilePath(ctx, u))
+                .addOnSuccessListener { r ->
+                    val v = r.firstOrNull { it.rawValue?.startsWith("000201") == true }?.rawValue
+                    if (v != null) { vm.setQris(v); msg = "QRIS tersimpan permanen" } else msg = "QR tidak terbaca / bukan QRIS. Pakai gambar yang jelas."
+                }
+                .addOnFailureListener { msg = "Gagal membaca gambar" }
+        }
     }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) pick = true else msg = "Izin Bluetooth ditolak" }
     LazyColumn(Modifier.fillMaxSize().padding(12.dp)) {
         item {
             OutlinedTextField(vm.storeName, { vm.setStore(it) }, Modifier.fillMaxWidth(), label = { Text("Nama toko (di struk)") }, singleLine = true)
-            Button({ img.launch(arrayOf("image/*")) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(if (vm.qrisUri.isEmpty()) "Pilih gambar QRIS toko" else "Ganti gambar QRIS") }
+            Button({ img.launch(arrayOf("image/*")) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(if (vm.qris.isEmpty()) "Upload QRIS toko (sekali saja)" else "QRIS tersimpan ✓ (ketuk untuk ganti)") }
             Button({ if (Build.VERSION.SDK_INT >= 31) perm.launch(Manifest.permission.BLUETOOTH_CONNECT) else pick = true }, Modifier.fillMaxWidth()) {
                 Text(if (vm.printerMac.isEmpty()) "Pilih printer Bluetooth" else "Printer: ${vm.printerMac}")
             }
-            if (msg.isNotEmpty()) Text(msg, color = MaterialTheme.colorScheme.error)
+            if (msg.isNotEmpty()) Text(msg)
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Text("Akun", style = MaterialTheme.typography.titleMedium)
             Button({ addU = true }) { Text("Tambah akun") }
