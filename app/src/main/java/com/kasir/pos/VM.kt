@@ -37,7 +37,7 @@ class VM(private val app: Application) : AndroidViewModel(app) {
     fun logout() { user = null; cart.clear() }
 
     fun setStore(v: String) { storeName = v; prefs.edit().putString("store", v).apply() }
-    fun setQris(v: String) { qris = v; prefs.edit().putString("qris_payload", v).apply() }
+    fun saveQris(v: String) { qris = v; prefs.edit().putString("qris_payload", v).apply() }
     fun setPrinter(v: String) { printerMac = v; prefs.edit().putString("printer", v).apply() }
 
     fun add(p: Product): String? {
